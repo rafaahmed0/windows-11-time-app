@@ -1,14 +1,25 @@
 # Functions to create the time display window
 
 # Imports
+# Windows API access for Win11 DPI scaling detection
+import ctypes
+# Enable per-monitor DPI awareness on Windows
+try:
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(
+        ctypes.c_void_p(-4)
+    )
+except (AttributeError, OSError):
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        pass
+
 # Main tkinter module for GUI creation
 import tkinter as tk
 from tkinter import *
 # Allows for retrieval and formatting of current time
 from time import strftime
 
-# Windows API access for Win11 DPI scaling detection
-import ctypes
 
 # Time application class
 class TimeApp:
@@ -29,22 +40,37 @@ class TimeApp:
         screenWidth = self.root.winfo_screenwidth()
         screenHeight = self.root.winfo_screenheight()
 
-        # Returns a value like 100, 125, 150 representing the scale percentage
-        scaleFactor = ctypes.windll.shcore.GetScaleFactorForDevice(0)
-        actualScale = scaleFactor / 100
-        
-        # Calculate width and height for the scaled Tk root (window)
-        rootWidth = 200*actualScale 
-        rootHeight = 35*actualScale
+        # Get Windows usable screen area (excludes taskbar)
+        class RECT(ctypes.Structure):
+            _fields_ = [
+                ("left", ctypes.c_long),
+                ("top", ctypes.c_long),
+                ("right", ctypes.c_long),
+                ("bottom", ctypes.c_long)
+            ]
 
-        xOffset = (screenWidth) - rootWidth
+        workArea = RECT()
 
-        # Windows 11 taskbar (small) height is 32 pixels
-        CONST_TASKBAR_HEIGHT = 32
-        yOffset = (screenHeight) - (rootHeight+(CONST_TASKBAR_HEIGHT*actualScale))
+        ctypes.windll.user32.SystemParametersInfoW(
+            0x0030, 0, ctypes.byref(workArea), 0
+        )
 
-        # Set the dimensions and placement of the root 
-        self.root.geometry('%dx%d+%d+%d' % (rootWidth, rootHeight, xOffset, yOffset))
+        workWidth = workArea.right - workArea.left
+        workHeight = workArea.bottom - workArea.top
+
+        # Proportional popup dimensions
+        rootWidth = max(200, min(int(workWidth * 0.12), 450))
+        rootHeight = max(35, min(int(workHeight * 0.045), 80))
+
+        # Position at bottom-right of usable screen
+        margin = 10
+
+        xOffset = workArea.right - rootWidth - margin
+        yOffset = workArea.bottom - rootHeight - margin
+
+        self.root.geometry(
+            f'{rootWidth}x{rootHeight}+{xOffset}+{yOffset}'
+        )
         
         # Match background of root to Windows theme
         self.root.configure(bg='SystemMenu')
@@ -55,7 +81,7 @@ class TimeApp:
         # Remove app title bar
         self.root.overrideredirect(True) 
 
-        # Force main window to be displayed on top of all other windows
+        # Allow main window to be displayed on top of other windows
         self.root.attributes('-topmost', True)
 
         # Immediately hide after creation, should only be shown on icon click event
@@ -85,14 +111,35 @@ class TimeApp:
     # Function to toggle between 12-hr and 24-hr display formats
     def toggleFormat(self):
         self.use24h = not self.use24h
+
+    def keepOnTop(self):
+        HWND_TOPMOST = -1
+
+        SWP_NOMOVE = 0x0002
+        SWP_NOSIZE = 0x0001
+        SWP_NOACTIVATE = 0x0010
+
+        hwnd = self.root.winfo_id()
+
+        ctypes.windll.user32.SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+        )
     
     # Function to show the clock window
     def showWindow(self):
-        # Restore window
         self.root.deiconify()
+        self.root.update_idletasks()
+
+        # Ensure the popup stays above other windows
+        self.root.attributes('-topmost', True)
+        self.root.lift()
+        self.keepOnTop()
+
         self.displayed = True
 
-        # Only start the clock loop once
         if not self.clockRunning:
             self.clockRunning = True
             self.updateClock()
